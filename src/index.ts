@@ -302,6 +302,7 @@ export class Proctor {
     this.startedAt = Date.now();
     this.endedAt = 0;
     this.emit('started', 'info', { require: this.need, intervalSec: this.intervalSec });
+    this.checkVirtualMachine();
 
     if (this.cam && !this.camV) this.camV = feed(this.cam);
     if (this.scr) this.scrV = feed(this.scr);
@@ -549,6 +550,13 @@ export class Proctor {
     const label = (stream.getVideoTracks()[0]?.label || '').toLowerCase();
     const hit = label && this.set.virtualCameraNames.find((n) => n && label.includes(n));
     if (hit) this.emit('virtual_camera', 'high', { label: label.slice(0, 80) });
+  }
+
+  /** A browser inside a virtual machine (VMware, VirtualBox, Parallels, QEMU) draws with the machine's virtual graphics card, and WebGL names it. Reported once, as worth a look: anything open on the real computer is out of sight. */
+  private checkVirtualMachine(): void {
+    const name = graphicsRenderer().toLowerCase();
+    const hit = name && this.set.virtualMachineNames.find((n) => n && name.includes(n));
+    if (hit) this.emit('virtual_machine', 'warn', { renderer: name.slice(0, 120) });
   }
 
   /** A real sensor never produces two identical frames; a still image or a covered, clamped feed does. */
@@ -799,6 +807,17 @@ export class Proctor {
 const noop = (): void => { /* ignored on purpose */ };
 const live = (s: MediaStream | null): boolean => !!s && s.getVideoTracks().some((t) => t.readyState === 'live');
 const errName = (e: unknown): string => (e && typeof e === 'object' && 'name' in e ? String((e as { name: unknown }).name) : 'Error');
+/** The graphics card's name as WebGL reports it, or '' when the browser hides it. */
+function graphicsRenderer(): string {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl') as WebGLRenderingContext | null;
+    if (!gl) return '';
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const parts = ext ? [gl.getParameter(ext.UNMASKED_VENDOR_WEBGL), gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)] : [gl.getParameter(gl.VENDOR), gl.getParameter(gl.RENDERER)];
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return parts.filter((p) => typeof p === 'string').join(' ');
+  } catch { return ''; }
+}
 const extraDisplay = (): boolean => (typeof screen !== 'undefined' && (screen as Screen & { isExtended?: boolean }).isExtended) === true;
 
 function feed(stream: MediaStream): HTMLVideoElement {

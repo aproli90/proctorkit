@@ -260,6 +260,8 @@ Every timing and threshold is in one object, `defaultSettings`. Pass only what y
 | `minFocusLossMs` | 800 | Shorter focus losses are ignored |
 | `longFocusLossSec` | 5 | A longer focus loss is `warn`, a shorter one `info` |
 | `pointerAwayMinMs` | 1500 | The pointer must be off the page this long to be reported |
+| `virtualCameraNames` | `['obs', 'virtual', …]` | Lower-case fragments of camera names that mean a software camera |
+| `virtualMachineNames` | `['vmware', 'virtualbox', …]` | Lower-case fragments of the graphics renderer's name that mean the browser runs inside a virtual machine |
 
 With a ProctorKit backend, pass the `settings` object from the create-session response as it is.
 
@@ -384,6 +386,8 @@ Every event has `type`, `at` (ISO time), `ms` (since `start()`), `severity` (`in
 | `face_returned` | info | `awayMs` |
 | `screen_surface_unverified` | warn | the browser did not report what was shared |
 | `extra_display` | warn before the test, high during | `phase` |
+| `virtual_camera` | high | `label`: the camera's name says it is software (OBS, ManyCam and the like), which can replay a recording |
+| `virtual_machine` | warn | `renderer`: the browser draws with a virtual machine's graphics card (VMware, VirtualBox, Parallels, QEMU), so anything open on the real computer is out of sight. Reported once, at `start()`. A machine set up to hide this is not caught |
 | `focus_lost` | warn | `sinceQuestionMs` |
 | `focus_returned` | info, or warn after 5 s away | `awayMs` |
 | `pointer_left_page` | info | `awayMs` |

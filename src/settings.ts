@@ -41,6 +41,8 @@ export interface ProctorSettings {
   pointerAwayMinMs: number;
   /** Lower-case fragments of camera names that mean a software camera. */
   virtualCameraNames: string[];
+  /** Lower-case fragments of the graphics renderer's name that mean the browser runs inside a virtual machine. */
+  virtualMachineNames: string[];
 }
 
 export const defaultSettings: ProctorSettings = {
@@ -63,11 +65,12 @@ export const defaultSettings: ProctorSettings = {
   fastAnswerSec: 8,
   pointerAwayMinMs: 1500,
   virtualCameraNames: ['obs', 'virtual', 'manycam', 'snap camera', 'droidcam', 'iriun', 'epoccam', 'xsplit', 'mmhmm', 'camo', 'ndi', 'splitcam', 'chromacam', 'e2esoft', 'vcam'],
+  virtualMachineNames: ['vmware', 'svga3d', 'virtualbox', 'vbox', 'parallels', 'qemu', 'bochs', 'qxl', 'virtio', 'virgl', 'red hat'],
 };
 
 /** Defaults with the host's values laid over them. Values of the wrong type are ignored. */
 export function resolveSettings(given: unknown, legacyIntervalSec?: unknown): ProctorSettings {
-  const out: ProctorSettings = { ...defaultSettings, virtualCameraNames: defaultSettings.virtualCameraNames.slice() };
+  const out: ProctorSettings = { ...defaultSettings, virtualCameraNames: defaultSettings.virtualCameraNames.slice(), virtualMachineNames: defaultSettings.virtualMachineNames.slice() };
   const src = (given && typeof given === 'object' ? given : {}) as Record<string, unknown>;
   for (const key of Object.keys(defaultSettings) as (keyof ProctorSettings)[]) {
     const v = src[key], d = defaultSettings[key];
