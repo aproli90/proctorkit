@@ -9,7 +9,7 @@ export type ProctorEventType =
   | 'started' | 'stopped' | 'context_changed' | 'cloud_connected' | 'cloud_unavailable'
   | 'paused' | 'resumed'
   | 'fullscreen_exit' | 'screen_share_stopped' | 'screen_share_resumed' | 'screen_surface_unverified'
-  | 'camera_lost' | 'camera_restored' | 'virtual_camera' | 'camera_frozen'
+  | 'camera_lost' | 'camera_restored' | 'virtual_camera' | 'camera_frozen' | 'virtual_machine'
   | 'no_face' | 'face_returned' | 'camera_blocked' | 'camera_uncovered'
   | 'extra_display'
   | 'focus_lost' | 'focus_returned' | 'pointer_left_page' | 'answer_after_focus_loss' | 'page_closed'

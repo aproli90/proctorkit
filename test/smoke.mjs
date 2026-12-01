@@ -324,10 +324,19 @@ const browser = await chromium.launch({
   await page.locator('.pk-check input').check();
   await page.locator('[data-step="consent"] .pk-btn').click();
   await page.evaluate(() => window.checks);
+  check('no virtual-machine flag before the test starts', !(await types()).includes('virtual_machine'));
   check('software camera is flagged by name', (await ev('virtual_camera'))?.data.label === 'obs virtual camera' && (await ev('virtual_camera')).severity === 'high');
   await page.evaluate(() => { window.proctor.setContext({ questionId: 'Q1' }); window.proctor.start(); });
   check('cameraTile: true keeps the preview during the test', await page.locator('.pk-cam:not(.is-setup)').isVisible());
   check('settings reach the SDK; unknown or mistyped ones are ignored', (await ev('started')).data.intervalSec === 2);
+  check('a real graphics card is not taken for a virtual machine', !(await types()).includes('virtual_machine'));
+  const vm = await page.evaluate(() => {
+    const got = [];
+    const p = ProctorKit.createProctor({ settings: { virtualMachineNames: ['SwiftShader', 'Google', 'ANGLE', 'Mesa', 'llvmpipe'] }, onEvent: (e) => got.push(e) });
+    p.checkVirtualMachine();
+    return got.find((e) => e.type === 'virtual_machine');
+  });
+  check('a graphics renderer on the list is reported as a virtual machine, once, as warn', vm?.severity === 'warn' && typeof vm.data.renderer === 'string' && vm.data.renderer.length > 0);
 
   await sleep(900);
   await page.evaluate(() => { window.__faces = 0; });

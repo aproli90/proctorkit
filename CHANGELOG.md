@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.6
+
+- New event `virtual_machine` (warn), reported once at `start()`: the browser draws with a virtual machine's graphics card (VMware, VirtualBox, Parallels, QEMU and similar), as WebGL names it. Anything open on the real computer is out of sight of the screen share, so a reviewer should take a look. A virtual machine set up to hide its graphics card is not caught, and software rendering on a real computer is not reported. New setting `virtualMachineNames` holds the name fragments.
+- README: `virtual_camera` and the camera-name setting are now documented.
+
 ## 0.2.5
 
 - A covered camera is detected on the device: no face and a picture with almost no detail that is dark, or glows red as light comes through a fingertip, for 3 seconds (`coverReportSec`) reports `camera_blocked` (high) instead of `no_face`, and the candidate sees "Your camera is covered or too dark. Uncover it, or turn on a light." `camera_uncovered` logs how long it lasted.
