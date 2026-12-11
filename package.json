@@ -16,7 +16,11 @@
     "invigilation",
     "webcam",
     "screen-share",
-    "remote-exam"
+    "remote-exam",
+    "exam-proctoring",
+    "proctoring-sdk",
+    "proctoring-api",
+    "screen-recording"
   ],
   "license": "MIT",
   "author": "Ashhar Akhlaque",
