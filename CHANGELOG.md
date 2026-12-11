@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.7
+
+- Fix: clicking into a frame on the test page, such as an embedded Google Form, video or code editor, was reported as `focus_lost`, and the time away ran until the candidate clicked back outside the frame. Focus inside the page's own frames now counts as being on the test. Switching to another app or tab from inside the frame is still reported: the page checks every quarter of a second whether the browser window still has the focus, because it gets no event from inside the frame. A frame that a browser extension adds still counts as leaving. New setting `framesArePage` (default `true`); set it to `false` for the old behaviour.
+
 ## 0.2.6
 
 - New event `virtual_machine` (warn), reported once at `start()`: the browser draws with a virtual machine's graphics card (VMware, VirtualBox, Parallels, QEMU and similar), as WebGL names it. Anything open on the real computer is out of sight of the screen share, so a reviewer should take a look. A virtual machine set up to hide its graphics card is not caught, and software rendering on a real computer is not reported. New setting `virtualMachineNames` holds the name fragments.
