@@ -419,7 +419,7 @@ Set `ui: 'headless'` to render your own screens. `runChecks()` then tries each r
 [ProctorKit Cloud](https://proctorkit.com) stores the video and gives you a dashboard, candidates grouped by test, and a private report link per candidate, laid out by question. Each key runs in one of two modes:
 
 - **Recording only**: the session video, photos and browser flags, for you to look through. Free during launch; afterwards 100 candidate sessions a month stay free, then $0.10 per session (₹5 in India).
-- **AI review**: AI reviews each session (a phone in use, another person close by, another app on screen), marks the moments worth a look so you can jump straight to them, and gives each session a 0 to 100 review priority: which candidates to look at first, not a test result. You can mark any session clear or a concern yourself. $0.25 per candidate session at launch price (list $0.40; ₹15 in India), first 50 free.
+- **AI review**: AI reviews each session (a phone in use, another person close by, another app on screen), marks the moments worth a look so you can jump straight to them, and gives each session a 0 to 100 review priority: which candidates to look at first, not a test result. You can mark any session clear or a concern yourself. $0.25 per candidate session (₹15 in India), first 50 free. Accounts that sign up during launch keep that price.
 
 A candidate session is one person taking one test of up to 30 minutes; longer tests count by the minute (45 minutes is 1.5). If your quiz has its own backend, use your account's server key (one for all your tests; it never reaches the page). If it is only a web page, use a page key per test (`createProctor({ key, candidate })`, shown above). With a server key:
 
