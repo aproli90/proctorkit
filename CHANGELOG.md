@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.7
+
+- README only: the AI review price now matches the site, $0.25 per candidate session (₹15 in India), first 50 free, and accounts that sign up during launch keep that price. It no longer calls this a launch price with a list price of $0.40. No code changes.
+- package.json: more search keywords (exam-proctoring, proctoring-sdk, proctoring-api, screen-recording).
+
 ## 0.2.6
 
 - New event `virtual_machine` (warn), reported once at `start()`: the browser draws with a virtual machine's graphics card (VMware, VirtualBox, Parallels, QEMU and similar), as WebGL names it. Anything open on the real computer is out of sight of the screen share, so a reviewer should take a look. A virtual machine set up to hide its graphics card is not caught, and software rendering on a real computer is not reported. New setting `virtualMachineNames` holds the name fragments.
