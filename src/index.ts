@@ -60,6 +60,8 @@ export class Proctor {
   private pausedSince = 0;
   private pausedMs = 0;
   private leftAt = 0;
+  // focus is inside a frame on the page (an embedded form, video or editor); polled, since the page hears nothing from inside it
+  private frameTimer: ReturnType<typeof setInterval> | null = null;
   private awayMs = 0;
   private awayShot: ReturnType<typeof setTimeout> | null = null;
   private questionSince = 0;
@@ -312,12 +314,14 @@ export class Proctor {
 
     document.addEventListener('fullscreenchange', this.onFullscreenChange);
     document.addEventListener('visibilitychange', this.onVisibility);
-    window.addEventListener('blur', this.onLeft);
-    window.addEventListener('focus', this.onBack);
+    window.addEventListener('blur', this.onBlur);
+    window.addEventListener('focus', this.onFocus);
     window.addEventListener('pagehide', this.onPageHide);
     document.documentElement.addEventListener('mouseleave', this.onPointerLeft);
     document.documentElement.addEventListener('mouseenter', this.onPointerBack);
     if (this.config.blockClipboard !== false) CLIPBOARD.forEach((t) => document.addEventListener(t, this.onClipboard, true));
+    // the candidate may already be typing in an embedded form, so no blur will come when they switch apps
+    if (this.inPageFrame()) this.frameTimer = setInterval(this.checkFrame, 250);
     if (this.need.singleDisplay) this.displayTimer = setInterval(this.checkDisplay, 3000);
     if (this.intervalSec) {
       setTimeout(() => this.tick(), 1500); // first frames once the streams are producing
@@ -347,13 +351,14 @@ export class Proctor {
     }
     document.removeEventListener('fullscreenchange', this.onFullscreenChange);
     document.removeEventListener('visibilitychange', this.onVisibility);
-    window.removeEventListener('blur', this.onLeft);
-    window.removeEventListener('focus', this.onBack);
+    window.removeEventListener('blur', this.onBlur);
+    window.removeEventListener('focus', this.onFocus);
     window.removeEventListener('pagehide', this.onPageHide);
     document.documentElement.removeEventListener('mouseleave', this.onPointerLeft);
     document.documentElement.removeEventListener('mouseenter', this.onPointerBack);
     CLIPBOARD.forEach((t) => document.removeEventListener(t, this.onClipboard, true));
-    for (const t of [this.displayTimer, this.flushTimer, this.faceTimer]) if (t) clearInterval(t);
+    for (const t of [this.displayTimer, this.flushTimer, this.faceTimer, this.frameTimer]) if (t) clearInterval(t);
+    this.frameTimer = null;
     if (this.fastFace) { clearTimeout(this.fastFace); this.fastFace = 0; }
     for (const t of [this.timer, this.awayShot, this.clipTimer]) if (t) clearTimeout(t);
     this.timer = this.clipTimer = this.displayTimer = this.flushTimer = this.awayShot = this.faceTimer = null;
@@ -508,12 +513,48 @@ export class Proctor {
 
   // the tab is closed, reloaded or navigated away while the test runs: say so before the page goes
   private onPageHide = (): void => { if (!this.running) return; this.emit('page_closed', 'warn'); void this.flushEvents(true); };
-  private onVisibility = (): void => { if (document.hidden) this.onLeft(); else this.onBack(); };
+  private onVisibility = (): void => { if (document.hidden) this.onLeft(); else if (!this.frameTimer || document.hasFocus()) this.onBack(); };
 
-  private onLeft = (): void => {
+  // The window loses focus both when the candidate leaves and when they click into a frame on the page,
+  // such as an embedded Google Form. Once the focus has settled, a frame that has it counts as the page.
+  private onBlur = (): void => {
+    if (!this.running) return;
+    const at = Date.now();
+    setTimeout(() => {
+      if (!this.running || this.leftAt || this.frameTimer) return;
+      if (this.inPageFrame()) this.frameTimer = setInterval(this.checkFrame, 250);
+      else this.onLeft(at);
+    }, 0);
+  };
+
+  private onFocus = (): void => { this.stopFrameWatch(); this.onBack(); };
+
+  /** The page's own frame has the focus, and the browser window has it too. A frame an extension adds is not the page. */
+  private inPageFrame(): boolean {
+    const el = document.activeElement;
+    if (!this.set.framesArePage || !(el instanceof HTMLIFrameElement) || !document.hasFocus()) return false;
+    let scheme = 'about:';
+    try { if (el.src) scheme = new URL(el.src, location.href).protocol; } catch { return false; }
+    return scheme === 'https:' || scheme === 'http:' || scheme === 'about:';
+  }
+
+  // While the focus is inside a frame the page gets no event when the candidate switches to another app,
+  // so ask the browser whether this window still has the focus.
+  private checkFrame = (): void => {
+    if (!this.running) return this.stopFrameWatch();
+    if (!document.hasFocus()) { this.onLeft(); return; }
+    if (document.activeElement instanceof HTMLIFrameElement) { if (this.leftAt && !document.hidden) this.onBack(); return; }
+    this.stopFrameWatch(); // back on the page itself: its own focus event takes over
+  };
+
+  private stopFrameWatch(): void {
+    if (this.frameTimer) { clearInterval(this.frameTimer); this.frameTimer = null; }
+  }
+
+  private onLeft = (at = Date.now()): void => {
     // our own overlays and the browser's permission prompts take focus; that is not the candidate leaving
     if (!this.running || this.leftAt || this.isBlocked()) return;
-    this.leftAt = Date.now();
+    this.leftAt = at;
     this.awayShot = setTimeout(() => { if (this.leftAt) { this.emit('focus_lost', 'warn', { sinceQuestionMs: this.leftAt - this.questionSince }); this.snap('event'); } }, this.set.minFocusLossMs);
   };
 

@@ -129,6 +129,79 @@ const browser = await chromium.launch({
   await context.close();
 }
 
+// ---- 1d. focus inside an embedded frame (a form from another site) counts as the page; leaving from it is still caught
+{
+  const context = await browser.newContext({ permissions: ['camera'] });
+  const page = await context.newPage();
+  const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
+  await page.addInitScript(mocks);
+  await page.goto(`${base}/test/page.html`);
+  const other = base.replace('127.0.0.1', 'localhost'); // another origin, as an embedded Google Form would be
+  const begin = (settings) => page.evaluate(async ({ src, settings }) => {
+    window.blurs = 0; window.addEventListener('blur', () => window.blurs++);
+    document.querySelectorAll('iframe').forEach((f) => f.remove());
+    const f = document.createElement('iframe'); f.id = 'f'; f.src = src;
+    await new Promise((r) => { f.onload = r; document.body.append(f); });
+    window.fevs = [];
+    const none = { camera: false, screenShare: false, fullscreen: false, singleDisplay: false };
+    window.fp = ProctorKit.createProctor({ ui: 'headless', faceDetection: false, snapshots: false, require: none, settings, onEvent: (e) => window.fevs.push(e.type) });
+    await window.fp.runChecks(); window.fp.giveConsent(); window.fp.start();
+  }, { src: `${other}/test/frame.html`, settings });
+  const count = (t) => page.evaluate((t) => window.fevs.filter((x) => x === t).length, t);
+
+  await begin({});
+  await page.frameLocator('#f').locator('#q1').click();
+  await page.frameLocator('#f').locator('#q1').pressSequentially('typing an answer', { delay: 40 });
+  await sleep(1500);
+  const blurs = await page.evaluate(() => window.blurs);
+  check('frame: clicking into an embedded form blurs the page', blurs >= 1, `${blurs} blur(s)`);
+  check('frame: typing in an embedded form is not reported as leaving', (await count('focus_lost')) === 0);
+
+  // switching to another app while typing in the frame: the page gets no event, only hasFocus() turns false
+  await page.evaluate(() => { document.hasFocus = () => false; });
+  await sleep(1400);
+  check('frame: switching apps from inside the frame is reported', (await count('focus_lost')) === 1);
+  await page.evaluate(() => { delete document.hasFocus; });
+  await sleep(600);
+  check('frame: coming back into the frame ends the time away', (await count('focus_returned')) === 1);
+
+  // the tab hidden while the frame has focus
+  await page.evaluate(() => { document.hasFocus = () => false; Object.defineProperty(document, 'hidden', { get: () => true, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); });
+  await sleep(1200);
+  await page.evaluate(() => { delete document.hasFocus; delete document.hidden; document.dispatchEvent(new Event('visibilitychange')); });
+  await sleep(400);
+  check('frame: hiding the tab from inside the frame is reported', (await count('focus_lost')) === 2 && (await count('focus_returned')) === 2);
+
+  // back on the page itself, the frame watch stops and the page's own events take over again
+  await page.locator('#answer').click();
+  await sleep(400);
+  await page.evaluate(() => { document.hasFocus = () => false; });
+  await sleep(700);
+  await page.evaluate(() => { delete document.hasFocus; });
+  check('frame: once back on the page, only the page\'s own events count', (await count('focus_lost')) === 2);
+  await page.evaluate(() => window.fp.stop());
+
+  // with framesArePage off, the frame counts as leaving, as before
+  await begin({ framesArePage: false });
+  await page.frameLocator('#f').locator('#q1').click();
+  await sleep(1300);
+  check('frame: framesArePage false reports the frame as leaving', (await count('focus_lost')) === 1);
+  await page.locator('#answer').click();
+  await page.evaluate(() => window.fp.stop());
+
+  // a frame that an extension puts on the page is not the page
+  await begin({});
+  await page.evaluate(() => { const f = document.createElement('iframe'); f.id = 'ext'; f.src = 'chrome-extension://abcdefghijklmnopabcdefghijklmnop/panel.html'; document.body.append(f); });
+  await sleep(300);
+  // the browser may not focus a frame it refused to load, so the focus is placed there for the page to see
+  await page.evaluate(() => { const ext = document.getElementById('ext'); Object.defineProperty(document, 'activeElement', { get: () => ext, configurable: true }); window.dispatchEvent(new Event('blur')); });
+  await sleep(1300);
+  check('frame: focus in an extension\'s frame is reported as leaving', (await count('focus_lost')) === 1);
+  await page.evaluate(() => { delete document.activeElement; window.fp.stop(); });
+  check('frame: no page errors', errors.length === 0, errors.join('; '));
+  await context.close();
+}
+
 // ---- 2. full flow with the default UI and a mocked backend
 {
   const context = await browser.newContext({ permissions: ['camera'] });

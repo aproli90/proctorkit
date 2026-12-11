@@ -170,7 +170,7 @@ A complete page is in [`examples/basic.html`](examples/basic.html).
 | Single display required | on | Checked before and during the test (Chromium; ignored elsewhere) |
 | Consent notice | on | States what is recorded, why, for how long, and who sees it |
 | Copy, cut, paste, context menu blocked | on | Each attempt is logged |
-| Time away from the test window | on | `focus_lost` and `focus_returned` with `awayMs` |
+| Time away from the test window | on | `focus_lost` and `focus_returned` with `awayMs`. Typing in a frame on the page, such as an embedded form, is not time away |
 | Per-question behaviour | on | Time since the question appeared on each focus loss; the pointer leaving the page |
 | Face in view, checked on the candidate's device | on | The test cannot start until the detector has loaded and a face is in view. During the test it asks the candidate to move back into view and reports `no_face`. It never reports other people. No frame leaves the page for it |
 | Camera preview | setup only | Shown while the candidate sets up, hidden during the test |
@@ -258,6 +258,7 @@ Every timing and threshold is in one object, `defaultSettings`. Pass only what y
 | `faceCheckIntervalSec` | 2 | Seconds between face checks |
 | `multipleFacesChecks` | 2 | Consecutive checks with two or more faces before an extra frame is taken |
 | `minFocusLossMs` | 800 | Shorter focus losses are ignored |
+| `framesArePage` | true | Focus inside a frame on the page (an embedded form, video or code editor) counts as being on the test. Switching to another app or tab from inside the frame is still reported, within about a quarter of a second. A frame that a browser extension adds counts as leaving. Copy and paste inside a frame from another site can't be blocked or logged |
 | `longFocusLossSec` | 5 | A longer focus loss is `warn`, a shorter one `info` |
 | `pointerAwayMinMs` | 1500 | The pointer must be off the page this long to be reported |
 | `virtualCameraNames` | `['obs', 'virtual', …]` | Lower-case fragments of camera names that mean a software camera |

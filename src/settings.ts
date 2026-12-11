@@ -33,6 +33,8 @@ export interface ProctorSettings {
   frozenFeedFrames: number;
   /** Focus losses shorter than this are ignored (a notification, a permission prompt). */
   minFocusLossMs: number;
+  /** Focus inside a frame on the page (an embedded form, video or editor) counts as being on the page. */
+  framesArePage: boolean;
   /** A focus loss longer than this is `warn`; shorter is `info`. */
   longFocusLossSec: number;
   /** Moving to the next question this soon after returning from a long focus loss is reported. */
@@ -61,6 +63,7 @@ export const defaultSettings: ProctorSettings = {
   multipleFacesChecks: 2,
   frozenFeedFrames: 3,
   minFocusLossMs: 800,
+  framesArePage: true,
   longFocusLossSec: 5,
   fastAnswerSec: 8,
   pointerAwayMinMs: 1500,
