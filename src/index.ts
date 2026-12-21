@@ -2,11 +2,11 @@ import { ProctorUI, defaultStrings, type StepSpec } from './ui.js';
 import type { CheckResult, Clip, ProctorConfig, ProctorContext, ProctorEvent, ProctorEventType, ProctorReport, Severity, Snapshot } from './types.js';
 import { mjpegMp4 } from './clip.js';
 import { resolveSettings, type ProctorSettings } from './settings.js';
-import { loadFaceCounter, type FaceCounter } from './face.js';
+import { loadFaceCounter, loadPoseFinder, framing, type FaceCounter, type PoseFinder } from './face.js';
 
 export type { Candidate, CheckResult, Clip, ConsentInfo, TestInfo, FaceDetectionOptions, ProctorConfig, ProctorContext, ProctorEvent, ProctorEventType, ProctorReport, Severity, Snapshot } from './types.js';
 export { defaultSettings, type ProctorSettings } from './settings.js';
-export { loadFaceCounter, faceDefaults, type FaceCounter } from './face.js';
+export { loadFaceCounter, faceDefaults, loadPoseFinder, poseDefaults, framing, type FaceCounter, type PoseFinder, type PoseLandmark } from './face.js';
 export { defaultStrings } from './ui.js';
 export { clipFrames, mjpegMp4 } from './clip.js';
 
@@ -76,6 +76,13 @@ export class Proctor {
 
   private faces: FaceCounter | null = null;
   private faceSeen = false;
+  // framing: head and shoulders in the picture, with room below the shoulders
+  private pose: PoseFinder | null = null;
+  private framed = false;
+  private poseBusy = false;
+  private tightSince = 0;
+  private framingPrompted = false;
+  private framingReported = false;
   private faceTimer: ReturnType<typeof setInterval> | null = null;
   private faceBusy = false;
   private noFaceSince = 0;
@@ -197,7 +204,7 @@ export class Proctor {
     }
     if (headless) {
       if (this.need.camera && !live(this.cam) && !(await this.requestCamera()).ok) return { ok: false, reason: 'camera' };
-      if (!(await this.prepareFaceDetection()).ok) return { ok: false, reason: 'face_detection' };
+      if (!(await this.prepareFaceDetection()).ok) return { ok: false, reason: this.faceSeen && this.framingWanted() && !this.framed ? 'framing' : 'face_detection' };
       if (this.need.screenShare && !live(this.scr) && !(await this.requestScreenShare()).ok) return { ok: false, reason: 'screen_share' };
       return this.consented ? { ok: true } : { ok: false, reason: 'consent' };
     }
@@ -229,7 +236,12 @@ export class Proctor {
   }
 
   private faceWanted(): boolean { return this.need.camera && this.config.faceDetection !== false; }
-  private faceReady(): boolean { return !this.faceWanted() || this.faceSeen; }
+  private faceReady(): boolean { return !this.faceWanted() || (this.faceSeen && (this.framed || !this.framingWanted())); }
+  /** Framing needs the face check, and the pose model (or the host's own `pose`). A host's own `detect` alone means no model. */
+  private framingWanted(): boolean {
+    const fd = this.config.faceDetection;
+    return this.faceWanted() && this.set.framingCheck && !(fd && typeof fd.detect === 'function' && typeof fd.pose !== 'function');
+  }
 
   /**
    * A prerequisite when face detection is on: loads the on-device face detector and waits until the
@@ -255,7 +267,44 @@ export class Proctor {
       this.emit('check_failed', 'info', { check: 'face_visible' });
       return { ok: false, error: this.s.noFaceError, fix: this.s.noFaceFix };
     }
+    if (!this.faceReady()) {
+      const r = await this.checkFraming(video);
+      if (!r.ok) return r;
+    }
     this.emit('check_passed', 'info', { check: 'face_detection' });
+    return { ok: true };
+  }
+
+  /**
+   * Setup: the head and both shoulders must be in the picture, with some room below the shoulders, for two
+   * checks in a row. A pose model that fails to load does not block the test (the check is skipped and logged).
+   * When no body is found at all, the candidate is let through rather than blocked: dark clothes or dim light.
+   */
+  private async checkFraming(video: HTMLVideoElement): Promise<Outcome> {
+    if (!this.pose) {
+      try { this.pose = await loadPoseFinder(this.config.faceDetection || {}); }
+      catch (e) {
+        this.emit('check_failed', 'info', { check: 'framing_model', error: errName(e) });
+        this.framed = true;
+        return { ok: true };
+      }
+    }
+    const until = Date.now() + this.set.faceSetupWaitSec * 1000;
+    let good = 0, seenTight = false;
+    while (Date.now() < until && live(this.cam)) {
+      let st: 'ok' | 'tight' | 'unknown' = 'unknown';
+      try { if (video.videoWidth) st = framing(await this.pose.find(video), this.set.shoulderGapRatio, video.videoWidth / video.videoHeight); } catch { /* try again */ }
+      if (st === 'tight') { seenTight = true; good = 0; }
+      else if (++good >= 2) { this.framed = true; break; }
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    if (!this.framed && !seenTight) this.framed = true; // never judged as cut off: do not block
+    if (!this.framed) {
+      const dark = this.brightness(video) < 45;
+      this.emit('check_failed', 'info', { check: 'framing', dark });
+      return dark ? { ok: false, error: this.s.darkError, fix: this.s.darkFix } : { ok: false, error: this.s.framingError, fix: this.s.framingFix };
+    }
+    this.emit('check_passed', 'info', { check: 'framing' });
     return { ok: true };
   }
 
@@ -363,6 +412,7 @@ export class Proctor {
     for (const t of [this.timer, this.awayShot, this.clipTimer]) if (t) clearTimeout(t);
     this.timer = this.clipTimer = this.displayTimer = this.flushTimer = this.awayShot = this.faceTimer = null;
     this.faces?.close(); this.faces = null; this.faceSeen = false;
+    this.pose?.close(); this.pose = null; this.framed = false; this.tightSince = 0; this.framingPrompted = false; this.framingReported = false;
     this.noFaceSince = 0; this.absent = false; this.manyFaces = 0; this.pointerLeftAt = 0; this.longReturn = null;
     const cam = this.cam, scr = this.scr;
     this.cam = this.scr = this.camV = this.scrV = null; // cleared first so the 'ended' handlers do not treat this as a loss
@@ -665,14 +715,58 @@ export class Proctor {
       // while the candidate is out of view, look twice a second, so the reminder clears as soon as they are back
       if (!this.fastFace) this.fastFace = setTimeout(() => { this.fastFace = 0; void this.faceCheck(); }, Math.min(500, this.set.faceCheckIntervalSec * 1000));
     } else {
+      if (n === 1 && this.pose && this.framingWanted()) void this.framingCheck(video);
       if (this.absent) { this.emit('face_returned', 'info', { awayMs: now - this.noFaceSince }); this.snap('event'); }
       this.endCover(now);
-      if (this.prompted) this.ui?.hideNotice();
-      this.noFaceSince = 0; this.absent = false; this.prompted = false; this.noticeText = '';
+      if (this.prompted) { this.ui?.hideNotice(); this.noticeText = ''; }
+      this.noFaceSince = 0; this.absent = false; this.prompted = false;
     }
     // a second face is not reported from here: an extra frame is taken so the moment gets checked
     if (n >= 2) { this.manyFaces++; if (this.manyFaces === this.set.multipleFacesChecks) this.snap('event'); }
     else this.manyFaces = 0;
+  }
+
+  // ---- framing during the test: remind early, report late, like an absent face. Only judged while one face is in view.
+  private async framingCheck(video: HTMLVideoElement): Promise<void> {
+    if (!this.pose || this.poseBusy) return;
+    this.poseBusy = true;
+    let points;
+    try { points = await this.pose.find(video); } catch { return; } finally { this.poseBusy = false; }
+    if (!this.running || this.pauses.size) return;
+    const now = Date.now();
+    const st = framing(points, this.set.shoulderGapRatio, video.videoWidth / Math.max(1, video.videoHeight));
+    if (st === 'ok') { this.endFraming(now); return; }
+    if (st !== 'tight') return;
+    if (!this.tightSince) this.tightSince = now;
+    const t = now - this.tightSince;
+    if (t >= this.set.framingPromptSec * 1000 && !this.prompted && this.config.ui !== 'headless' && this.noticeText !== this.s.framingPrompt) {
+      this.framingPrompted = true; this.noticeText = this.s.framingPrompt; this.view().showNotice(this.s.framingPrompt, 'info');
+    }
+    if (!this.framingReported && t >= Math.max(this.set.framingPromptSec, this.set.framingReportSec) * 1000) {
+      this.framingReported = true;
+      this.emit('framing_lost', 'warn', { seconds: Math.round(t / 1000) });
+      this.snap('event');
+    }
+  }
+
+  private endFraming(now: number): void {
+    if (this.framingReported) this.emit('framing_returned', 'info', { tightMs: now - this.tightSince });
+    if (this.framingPrompted && !this.prompted) { this.ui?.hideNotice(); this.noticeText = ''; }
+    this.tightSince = 0; this.framingPrompted = false; this.framingReported = false;
+  }
+
+  /** Average brightness of the camera picture, 0 to 255 (255 when it cannot be measured, so nothing is blocked). */
+  private brightness(video: HTMLVideoElement): number {
+    try {
+      const c = (this.lumCanvas ||= document.createElement('canvas'));
+      c.width = 16; c.height = 12;
+      const g = c.getContext('2d', { willReadFrequently: true })!;
+      g.drawImage(video, 0, 0, 16, 12);
+      const px = g.getImageData(0, 0, 16, 12).data;
+      let sum = 0;
+      for (let i = 0; i < px.length; i += 4) sum += 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+      return sum / (16 * 12);
+    } catch { return 255; }
   }
 
   private endCover(now: number): void {

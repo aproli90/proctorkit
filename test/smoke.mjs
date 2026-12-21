@@ -248,7 +248,7 @@ const browser = await chromium.launch({
   await page.locator('[data-step="consent"].is-active').waitFor();
 
   const consent = await page.locator('.pk-consent__list').innerText();
-  check('camera preview is shown during setup', await page.locator('.pk-cam.is-setup').isVisible() && (await page.locator('.pk-cam__status').innerText()) === 'Keep your face in this picture');
+  check('camera preview is shown during setup', await page.locator('.pk-cam.is-setup').isVisible() && (await page.locator('.pk-cam__status').innerText()) === 'Keep your head and shoulders in this picture');
   check('consent states organisation, what is recorded and retention', consent.includes('Acme Hiring') && consent.includes('webcam and screen') && consent.includes('90 days'));
   check('start is disabled until consent is ticked', await page.locator('[data-step="consent"] .pk-btn').isDisabled());
   await page.locator('.pk-check input').check();
@@ -489,6 +489,79 @@ const browser = await chromium.launch({
     return { res, started: p.start(), failed: evs.some((e) => e.type === 'check_failed' && e.data.check === 'face_detection') };
   });
   check('a face detector that fails to load blocks the start', r.res.ok === false && r.res.reason === 'face_detection' && r.started === false && r.failed, JSON.stringify(r.res));
+  await context.close();
+}
+
+// ---- 4c. framing: head and shoulders in the picture with room below (stubbed body points)
+{
+  const context = await browser.newContext({ permissions: ['camera'] });
+  const page = await context.newPage();
+  const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
+  await page.addInitScript(mocks);
+  await page.goto(`${base}/test/page.html`);
+  await page.evaluate(() => {
+    // MediaPipe's 33 body points; only the shoulders (11, 12) matter here
+    const body = (y, l = 0.3, r = 0.7) => Array.from({ length: 33 }, (_, i) => (i === 11 ? { x: l, y } : i === 12 ? { x: r, y } : { x: 0.5, y: 0.3 }));
+    window.TIGHT = body(0.97); window.CUT = body(0.6, -0.05, 0.6); window.OK = body(0.6);
+    window.__pose = window.TIGHT; window.evs = [];
+    window.proctor = ProctorKit.createProctor({
+      require: { screenShare: false },
+      settings: { faceSetupWaitSec: 1, faceCheckIntervalSec: 0.5, framingPromptSec: 1, framingReportSec: 2 },
+      faceDetection: { detect: () => 1, pose: () => window.__pose },
+      onEvent: (e) => window.evs.push(e),
+    });
+    window.checks = window.proctor.runChecks();
+  });
+  const types = () => page.evaluate(() => window.evs.map((e) => e.type));
+  const ev = (t) => page.evaluate((t) => window.evs.find((e) => e.type === t), t);
+  await page.locator('[data-step="camera"] .pk-btn').click();
+  await page.locator('[data-step="camera"] .pk-step__error').waitFor();
+  check('framing: the setup picture asks for head and shoulders', (await page.locator('.pk-cam.is-setup .pk-cam__status').innerText()) === 'Keep your head and shoulders in this picture');
+  check('framing: shoulders at the bottom edge (no room below) block the start', (await page.locator('[data-step="camera"] .pk-step__error').innerText()) === "Your shoulders aren't fully in the picture." && (await page.locator('[data-step="camera"] p:not(.pk-step__error)').innerText()).startsWith('Tilt your screen down a little') && !(await page.evaluate(() => window.proctor.ready())));
+  await page.evaluate(() => { window.__pose = window.CUT; });
+  await page.locator('[data-step="camera"] .pk-btn').click();
+  await page.locator('[data-step="camera"] .pk-btn:not([disabled])').waitFor();
+  check('framing: a shoulder cut off at the side also blocks', !(await page.evaluate(() => window.proctor.ready())));
+  await page.evaluate(() => { window.__pose = window.OK; });
+  await page.locator('[data-step="camera"] .pk-btn').click();
+  await page.locator('.pk-check input').check();
+  await page.locator('[data-step="consent"] .pk-btn').click();
+  await page.evaluate(() => window.checks);
+  check('framing: once both shoulders and room below show, setup passes', await page.evaluate(() => window.proctor.ready()) && !!(await page.evaluate(() => window.evs.find((e) => e.type === 'check_passed' && e.data.check === 'framing'))));
+  await page.evaluate(() => { window.proctor.setContext({ questionId: 'Q1' }); window.proctor.start(); });
+  check('framing: no preview of the picture during the test', !(await page.locator('.pk-cam').isVisible().catch(() => false)));
+  await page.evaluate(() => { window.__pose = window.TIGHT; });
+  await sleep(1800);
+  check('framing: the candidate is reminded first, with nothing reported yet', (await page.locator('.pk-notice').innerText()) === 'Tilt your screen down a little, or sit back slightly, so your shoulders show.' && !(await types()).includes('framing_lost'));
+  await sleep(1500);
+  const lost = await ev('framing_lost');
+  check('framing: still out of the picture after the report time is reported, as warn', lost?.severity === 'warn' && lost.data.seconds >= 2, lost ? `${lost.data.seconds} s` : 'none');
+  await page.evaluate(() => { window.__pose = null; });
+  await sleep(1200);
+  check('framing: no body found (dark clothes, dim light) is not judged either way', (await types()).filter((t) => t === 'framing_lost').length === 1 && !(await types()).includes('framing_returned'));
+  await page.evaluate(() => { window.__pose = window.OK; });
+  await sleep(1200);
+  const back = await ev('framing_returned');
+  check('framing: back in the picture logs how long it lasted and clears the reminder', !!back && back.data.tightMs >= 2000 && (await page.locator('.pk-notice').count()) === 0, JSON.stringify({ back, notices: await page.locator('.pk-notice').allInnerTexts(), types: await types() }));
+  const off = await page.evaluate(async () => {
+    const p = ProctorKit.createProctor({ ui: 'headless', require: { screenShare: false }, settings: { faceSetupWaitSec: 1 }, faceDetection: { detect: () => 1 } });
+    p.giveConsent();
+    const r = await p.runChecks(); p.stop(); return r;
+  });
+  check('framing: a host detector without body points leaves the framing check off', off.ok === true, JSON.stringify(off));
+  const headless = await page.evaluate(async () => {
+    const p = ProctorKit.createProctor({ ui: 'headless', require: { screenShare: false }, settings: { faceSetupWaitSec: 1 }, faceDetection: { detect: () => 1, pose: () => window.TIGHT } });
+    p.giveConsent();
+    const r = await p.runChecks(); p.stop(); return r;
+  });
+  check('framing: headless setup reports the reason as framing', headless.ok === false && headless.reason === 'framing', JSON.stringify(headless));
+  const unit = await page.evaluate(() => {
+    const b = (y, l, r) => Array.from({ length: 33 }, (_, i) => (i === 11 ? { x: l, y } : i === 12 ? { x: r, y } : { x: 0.5, y: 0.3 }));
+    return [ProctorKit.framing(b(0.6, 0.3, 0.7), 0.25, 4 / 3), ProctorKit.framing(b(0.9, 0.3, 0.7), 0.25, 4 / 3), ProctorKit.framing(b(1.05, 0.3, 0.7), 0.25, 16 / 9), ProctorKit.framing(null, 0.25, 4 / 3), ProctorKit.framing(b(0.6, 0.5, 0.52), 0.25, 4 / 3)];
+  });
+  check('framing rule: room below, too little room, shoulders below the edge, no body, side-on', JSON.stringify(unit) === JSON.stringify(['ok', 'tight', 'tight', 'unknown', 'unknown']), JSON.stringify(unit));
+  check('framing: no page errors', errors.length === 0, errors.join('; '));
+  await page.evaluate(() => window.proctor.stop());
   await context.close();
 }
 

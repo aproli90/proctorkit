@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.8
+
+- New framing check: the head and both shoulders must be in the picture, with room below the shoulders of at least a quarter of the shoulder width, so the camera also shows the desk edge and the hands. It runs on the device with MediaPipe's pose model (about 6 MB, loaded when a test starts; `poseModelUrl` to host it yourself). At setup the camera step does not pass until the framing is right, asking the candidate to tilt the screen down a little or sit back slightly (or to turn on a light in a very dark room). During the test a reminder comes after 4 seconds out of frame and `framing_lost` (warn) after 10; `framing_returned` logs how long it lasted. Dark clothes, dim light or no body found never block anyone, and if the pose model cannot be loaded the check is skipped and logged. New settings `framingCheck`, `shoulderGapRatio`, `framingPromptSec`, `framingReportSec`; new option `faceDetection.pose` for your own body points; `runChecks()` can return `reason: 'framing'`. The setup preview now reads "Keep your head and shoulders in this picture".
+- Exported `loadPoseFinder`, `poseDefaults` and `framing` (the rule itself).
+
 ## 0.2.7
 
 - Fix: clicking into a frame on the test page, such as an embedded Google Form, video or code editor, was reported as `focus_lost`, and the time away ran until the candidate clicked back outside the frame. Focus inside the page's own frames now counts as being on the test. Switching to another app or tab from inside the frame is still reported: the page checks every quarter of a second whether the browser window still has the focus, because it gets no event from inside the frame. A frame that a browser extension adds still counts as leaving. New setting `framesArePage` (default `true`); set it to `false` for the old behaviour.

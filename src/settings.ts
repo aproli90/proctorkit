@@ -27,6 +27,14 @@ export interface ProctorSettings {
   faceSetupWaitSec: number;
   /** Seconds between on-device face checks. */
   faceCheckIntervalSec: number;
+  /** Check that the head and both shoulders are in the picture, with some room below the shoulders. Needs face detection. */
+  framingCheck: boolean;
+  /** Room needed below the shoulders, as a share of the shoulder width (0.25 = a quarter of it). */
+  shoulderGapRatio: number;
+  /** Shoulders out of the picture for this long during the test: ask the candidate to adjust. */
+  framingPromptSec: number;
+  /** Still out of the picture after this long: report `framing_lost`. */
+  framingReportSec: number;
   /** Consecutive face checks that must see two or more faces before an extra frame is taken. */
   multipleFacesChecks: number;
   /** Identical consecutive webcam frames before the feed is reported as frozen. */
@@ -60,6 +68,10 @@ export const defaultSettings: ProctorSettings = {
   coverReportSec: 3,
   faceSetupWaitSec: 12,
   faceCheckIntervalSec: 2,
+  framingCheck: true,
+  shoulderGapRatio: 0.25,
+  framingPromptSec: 4,
+  framingReportSec: 10,
   multipleFacesChecks: 2,
   frozenFeedFrames: 3,
   minFocusLossMs: 800,
@@ -86,6 +98,7 @@ export function resolveSettings(given: unknown, legacyIntervalSec?: unknown): Pr
   out.snapshotIntervalSec = Math.max(2, out.snapshotIntervalSec);
   out.snapshotJitterSec = Math.min(out.snapshotJitterSec, out.snapshotIntervalSec / 2);
   out.faceCheckIntervalSec = Math.max(0.5, out.faceCheckIntervalSec);
+  out.shoulderGapRatio = Math.min(1, out.shoulderGapRatio);
   if (out.clipFrameSec) out.clipFrameSec = Math.max(1, out.clipFrameSec);
   out.clipJitterSec = Math.min(out.clipJitterSec, out.clipFrameSec / 2);
   out.clipWindowSec = Math.max(10, Math.min(120, out.clipWindowSec));
