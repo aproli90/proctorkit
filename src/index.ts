@@ -3,6 +3,7 @@ import type { CheckResult, Clip, ProctorConfig, ProctorContext, ProctorEvent, Pr
 import { mjpegMp4 } from './clip.js';
 import { resolveSettings, type ProctorSettings } from './settings.js';
 import { loadFaceCounter, loadPoseFinder, framing, type FaceCounter, type PoseFinder } from './face.js';
+import type { Progress } from './ui.js';
 
 export type { Candidate, CheckResult, Clip, ConsentInfo, TestInfo, FaceDetectionOptions, ProctorConfig, ProctorContext, ProctorEvent, ProctorEventType, ProctorReport, Severity, Snapshot } from './types.js';
 export { defaultSettings, type ProctorSettings } from './settings.js';
@@ -78,6 +79,11 @@ export class Proctor {
   private faceSeen = false;
   // framing: head and shoulders in the picture, with room below the shoulders
   private pose: PoseFinder | null = null;
+  // the face and pose models start downloading as soon as the checks begin, while the candidate allows the camera
+  private facesP: Promise<unknown> | null = null;
+  private poseP: Promise<unknown> | null = null;
+  private faceErr: unknown = null;
+  private poseErr: unknown = null;
   private framed = false;
   private poseBusy = false;
   private tightSince = 0;
@@ -191,6 +197,7 @@ export class Proctor {
   async runChecks(): Promise<CheckResult> {
     const headless = this.config.ui === 'headless';
     if (this.config.key && !this.cloud) await this.connect();
+    this.preload();
     const sup = this.support();
     if (!sup.ok) {
       this.emit('unsupported', 'high', { missing: sup.missing });
@@ -210,7 +217,7 @@ export class Proctor {
     }
     const ui = this.view();
     const steps: StepSpec[] = [];
-    if (this.need.camera && !(live(this.cam) && this.faceReady())) steps.push({ id: 'camera', title: this.s.cameraTitle, render: (b, done) => ui.actionStep(b, this.s.cameraBody, this.s.cameraButton, async () => { const r = live(this.cam) ? { ok: true as const } : await this.requestCamera(); return r.ok ? this.prepareFaceDetection() : r; }, done) });
+    if (this.need.camera && !(live(this.cam) && this.faceReady())) steps.push({ id: 'camera', title: this.s.cameraTitle, render: (b, done) => ui.actionStep(b, this.s.cameraBody, this.s.cameraButton, async (progress) => { const r = live(this.cam) ? { ok: true as const } : await this.requestCamera(); return r.ok ? this.prepareFaceDetection(progress) : r; }, done) });
     if (this.need.screenShare && !live(this.scr)) steps.push({ id: 'screen', title: this.s.screenTitle, render: (b, done) => ui.actionStep(b, this.s.screenBody, this.s.screenButton, () => this.requestScreenShare(), done) });
     if (!this.consented) steps.push({ id: 'consent', title: this.s.consentTitle, render: (b, done) => ui.consentStep(b, this.consentFacts(), () => { this.giveConsent(); done(); }) });
     if (steps.length) await ui.runSteps(steps);
@@ -243,32 +250,52 @@ export class Proctor {
     return this.faceWanted() && this.set.framingCheck && !(fd && typeof fd.detect === 'function' && typeof fd.pose !== 'function');
   }
 
+  /** Starts downloading the face and pose models in the background. Safe to call more than once. */
+  private preload(): void {
+    if (!this.faceWanted()) return;
+    const opts = this.config.faceDetection || {};
+    this.facesP ||= loadFaceCounter(opts).then((f) => { this.faces = f; }, (e) => { this.faceErr = e; this.facesP = null; });
+    if (this.framingWanted()) this.poseP ||= loadPoseFinder(opts).then((p) => { this.pose = p; }, (e) => { this.poseErr = e; });
+  }
+
   /**
    * A prerequisite when face detection is on: loads the on-device face detector and waits until the
-   * candidate's face is in view. The test cannot start until this passes. Call after `requestCamera()`.
+   * candidate's face is in view, then (with the framing check) until the head and both shoulders are in the
+   * picture. The test cannot start until this passes. Call after `requestCamera()`.
+   *
+   * With `onProgress` it checks live: it reports what it is doing and what the candidate should change, and
+   * returns as soon as everything is right, with no time limit (while the camera stays on). Without it, it gives
+   * up after `faceSetupWaitSec` and returns what to fix.
    */
-  async prepareFaceDetection(): Promise<Outcome> {
+  async prepareFaceDetection(onProgress?: Progress): Promise<Outcome> {
     if (this.faceReady()) return { ok: true };
     if (!live(this.cam)) return { ok: false, error: this.s.cameraError, fix: this.s.cameraFix };
+    this.preload();
     if (!this.faces) {
-      try { this.faces = await loadFaceCounter(this.config.faceDetection || {}); }
-      catch (e) {
-        this.emit('check_failed', 'info', { check: 'face_detection', error: errName(e) });
+      onProgress?.({ text: this.s.loadingCheck, tone: 'wait' });
+      await this.facesP;
+      if (!this.faces) {
+        this.emit('check_failed', 'info', { check: 'face_detection', error: errName(this.faceErr) });
         return { ok: false, error: this.s.faceLoadError, fix: this.s.faceLoadFix };
       }
     }
     const video = this.camV || (this.camV = feed(this.cam!));
-    const until = Date.now() + this.set.faceSetupWaitSec * 1000;
-    while (Date.now() < until && live(this.cam)) {
-      try { if (video.videoWidth && (await this.faces.count(video)) >= 1) { this.faceSeen = true; break; } } catch { /* try again */ }
-      await new Promise((r) => setTimeout(r, 300));
-    }
     if (!this.faceSeen) {
-      this.emit('check_failed', 'info', { check: 'face_visible' });
-      return { ok: false, error: this.s.noFaceError, fix: this.s.noFaceFix };
+      onProgress?.({ text: this.s.lookingForFace, tone: 'wait' });
+      const began = Date.now(), until = began + this.set.faceSetupWaitSec * 1000;
+      while (live(this.cam) && (onProgress || Date.now() < until)) {
+        try { if (video.videoWidth && (await this.faces.count(video)) >= 1) { this.faceSeen = true; break; } } catch { /* try again */ }
+        // a moment to find the face first, then say what to change
+        if (onProgress && Date.now() - began > 1500) onProgress({ text: this.brightness(video) < 45 ? this.s.darkLive : this.s.noFaceLive, tone: 'fix' });
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      if (!this.faceSeen) {
+        this.emit('check_failed', 'info', { check: 'face_visible' });
+        return { ok: false, error: this.s.noFaceError, fix: this.s.noFaceFix };
+      }
     }
     if (!this.faceReady()) {
-      const r = await this.checkFraming(video);
+      const r = await this.checkFraming(video, onProgress);
       if (!r.ok) return r;
     }
     this.emit('check_passed', 'info', { check: 'face_detection' });
@@ -279,26 +306,31 @@ export class Proctor {
    * Setup: the head and both shoulders must be in the picture, with some room below the shoulders, for two
    * checks in a row. A pose model that fails to load does not block the test (the check is skipped and logged).
    * When no body is found at all, the candidate is let through rather than blocked: dark clothes or dim light.
+   * With `onProgress` it checks live until the framing is right; without it, it gives up after `faceSetupWaitSec`.
    */
-  private async checkFraming(video: HTMLVideoElement): Promise<Outcome> {
+  private async checkFraming(video: HTMLVideoElement, onProgress?: Progress): Promise<Outcome> {
     if (!this.pose) {
-      try { this.pose = await loadPoseFinder(this.config.faceDetection || {}); }
-      catch (e) {
-        this.emit('check_failed', 'info', { check: 'framing_model', error: errName(e) });
+      onProgress?.({ text: this.s.loadingCheck, tone: 'wait' });
+      await this.poseP;
+      if (!this.pose) {
+        this.emit('check_failed', 'info', { check: 'framing_model', error: errName(this.poseErr) });
         this.framed = true;
         return { ok: true };
       }
     }
+    onProgress?.({ text: this.s.checkingFraming, tone: 'wait' });
     const until = Date.now() + this.set.faceSetupWaitSec * 1000;
     let good = 0, seenTight = false;
-    while (Date.now() < until && live(this.cam)) {
+    while (live(this.cam) && (onProgress || Date.now() < until)) {
       let st: 'ok' | 'tight' | 'unknown' = 'unknown';
       try { if (video.videoWidth) st = framing(await this.pose.find(video), this.set.shoulderGapRatio, video.videoWidth / video.videoHeight); } catch { /* try again */ }
-      if (st === 'tight') { seenTight = true; good = 0; }
-      else if (++good >= 2) { this.framed = true; break; }
+      if (st === 'tight') {
+        seenTight = true; good = 0;
+        onProgress?.({ text: this.brightness(video) < 45 ? this.s.darkLive : this.s.framingLive, tone: 'fix' });
+      } else if (++good >= 2) { this.framed = true; break; }
       await new Promise((r) => setTimeout(r, 300));
     }
-    if (!this.framed && !seenTight) this.framed = true; // never judged as cut off: do not block
+    if (!this.framed && !seenTight && live(this.cam)) this.framed = true; // never judged as cut off: do not block
     if (!this.framed) {
       const dark = this.brightness(video) < 45;
       this.emit('check_failed', 'info', { check: 'framing', dark });
@@ -412,7 +444,7 @@ export class Proctor {
     for (const t of [this.timer, this.awayShot, this.clipTimer]) if (t) clearTimeout(t);
     this.timer = this.clipTimer = this.displayTimer = this.flushTimer = this.awayShot = this.faceTimer = null;
     this.faces?.close(); this.faces = null; this.faceSeen = false;
-    this.pose?.close(); this.pose = null; this.framed = false; this.tightSince = 0; this.framingPrompted = false; this.framingReported = false;
+    this.pose?.close(); this.pose = null; this.facesP = this.poseP = null; this.framed = false; this.tightSince = 0; this.framingPrompted = false; this.framingReported = false;
     this.noFaceSince = 0; this.absent = false; this.manyFaces = 0; this.pointerLeftAt = 0; this.longReturn = null;
     const cam = this.cam, scr = this.scr;
     this.cam = this.scr = this.camV = this.scrV = null; // cleared first so the 'ended' handlers do not treat this as a loss

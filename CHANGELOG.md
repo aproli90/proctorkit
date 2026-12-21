@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.9
+
+- The camera step checks live. After the camera is allowed, a status line under the step says what is happening ("Getting the camera check ready…", "Looking for your face…", "Checking that your head and shoulders are in the picture…", with a spinner) and what to change ("Your shoulders aren't fully in the picture. Tilt your screen down a little, or sit back slightly.", or a hint to sit facing the camera or turn on a light). The step passes by itself as soon as everything is right; the candidate no longer presses the button again after fixing it.
+- The face and pose models start downloading as soon as `runChecks()` begins, while the candidate reads the step and allows the camera, so the check is usually ready when the camera turns on.
+- `prepareFaceDetection(onProgress)` takes an optional callback for headless hosts to do the same; without it, it still gives up after `faceSetupWaitSec`.
+
 ## 0.2.8
 
 - New framing check: the head and both shoulders must be in the picture, with room below the shoulders of at least a quarter of the shoulder width, so the camera also shows the desk edge and the hands. It runs on the device with MediaPipe's pose model (about 6 MB, loaded when a test starts; `poseModelUrl` to host it yourself). At setup the camera step does not pass until the framing is right, asking the candidate to tilt the screen down a little or sit back slightly (or to turn on a light in a very dark room). During the test a reminder comes after 4 seconds out of frame and `framing_lost` (warn) after 10; `framing_returned` logs how long it lasted. Dark clothes, dim light or no body found never block anyone, and if the pose model cannot be loaded the check is skipped and logged. New settings `framingCheck`, `shoulderGapRatio`, `framingPromptSec`, `framingReportSec`; new option `faceDetection.pose` for your own body points; `runChecks()` can return `reason: 'framing'`. The setup preview now reads "Keep your head and shoulders in this picture".
