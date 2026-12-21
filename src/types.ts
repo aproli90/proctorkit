@@ -10,7 +10,7 @@ export type ProctorEventType =
   | 'paused' | 'resumed'
   | 'fullscreen_exit' | 'screen_share_stopped' | 'screen_share_resumed' | 'screen_surface_unverified'
   | 'camera_lost' | 'camera_restored' | 'virtual_camera' | 'camera_frozen' | 'virtual_machine'
-  | 'no_face' | 'face_returned' | 'camera_blocked' | 'camera_uncovered'
+  | 'no_face' | 'face_returned' | 'framing_lost' | 'framing_returned' | 'camera_blocked' | 'camera_uncovered'
   | 'extra_display'
   | 'focus_lost' | 'focus_returned' | 'pointer_left_page' | 'answer_after_focus_loss' | 'page_closed'
   | 'copy_blocked' | 'cut_blocked' | 'paste_blocked' | 'contextmenu_blocked'
@@ -95,6 +95,13 @@ export interface FaceDetectionOptions {
   minConfidence?: number;
   /** Use your own detector instead: return how many faces are in the video frame. */
   detect?: (video: HTMLVideoElement) => number | Promise<number>;
+  /** The pose model file for the framing check (head and shoulders in the picture). Default: Google's public model storage. */
+  poseModelUrl?: string;
+  /**
+   * Use your own body-point finder for the framing check: return MediaPipe's 33 pose points, x and y from 0 to 1
+   * across the frame, or null. With your own `detect` and no `pose`, the framing check is off.
+   */
+  pose?: (video: HTMLVideoElement) => import('./face.js').PoseLandmark[] | null | Promise<import('./face.js').PoseLandmark[] | null>;
 }
 
 export interface ProctorConfig {
@@ -173,7 +180,7 @@ export interface ProctorConfig {
 export interface CheckResult {
   ok: boolean;
   /** Why the checks did not pass. Absent when `ok` is true. */
-  reason?: 'unsupported' | 'extra_display' | 'camera' | 'face_detection' | 'screen_share' | 'consent' | 'cancelled';
+  reason?: 'unsupported' | 'extra_display' | 'camera' | 'face_detection' | 'framing' | 'screen_share' | 'consent' | 'cancelled';
   /** Browser features that are missing, when `reason` is `unsupported`. */
   missing?: string[];
 }

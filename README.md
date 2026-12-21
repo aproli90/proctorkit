@@ -43,6 +43,7 @@ The key comes free from [proctorkit.com](https://proctorkit.com), which stores t
 | Browser support check, with what is missing | Pauses on leaving full screen, stopping the share, losing the camera or adding a display, and resumes when fixed | A session report: duration, paused time, time away, counts per event type |
 | Camera, with a preview for framing | Time away from the test window, per question | The full event log, each event with its question |
 | Face in view, checked on the candidate's device | Prompts the candidate back into view | The video, photos and screenshots, tagged with their question |
+| Head and both shoulders in the picture, with some room below | Prompts the candidate to tilt the screen down or sit back | |
 | Entire-screen share required, window and tab shares refused | Copy, cut, paste and right-click blocked and logged | |
 | Single display required (Chromium) | A video of the webcam and the screen, the whole way through | |
 | Consent: what is recorded, why, for how long, who sees it | A photo and screenshot about every 10 seconds, plus extra ones when something happens | |
@@ -256,6 +257,10 @@ Every timing and threshold is in one object, `defaultSettings`. Pass only what y
 | `absenceReportSec` | 10 | Still no face after this long: report `no_face` (moving back sooner is only a reminder) |
 | `coverReportSec` | 3 | No face and a featureless picture, dark or red-lit (lens covered, or a very dark room), for this long: report `camera_blocked` |
 | `faceCheckIntervalSec` | 2 | Seconds between face checks |
+| `framingCheck` | true | Check that the head and both shoulders are in the picture, with room below the shoulders |
+| `shoulderGapRatio` | 0.25 | Room needed below the shoulders, as a share of the shoulder width |
+| `framingPromptSec` | 4 | Shoulders out of the picture for this long during the test: remind the candidate |
+| `framingReportSec` | 10 | Still out of the picture after this long: report `framing_lost` |
 | `multipleFacesChecks` | 2 | Consecutive checks with two or more faces before an extra frame is taken |
 | `minFocusLossMs` | 800 | Shorter focus losses are ignored |
 | `framesArePage` | true | Focus inside a frame on the page (an embedded form, video or code editor) counts as being on the test. Switching to another app or tab from inside the frame is still reported, within about a quarter of a second. A frame that a browser extension adds counts as leaving. Copy and paste inside a frame from another site can't be blocked or logged |
@@ -283,6 +288,29 @@ createProctor({ faceDetection: { detect: (video) => myOwnFaceCount(video) } });
 ```
 
 It finds faces, not people: a candidate looking down at the keyboard can read as no face, which is why the prompt waits ten seconds. It sees faces up to about two metres away.
+
+### Framing: head and shoulders in the picture
+
+With face detection on, the camera step also checks the framing: both shoulders inside the picture, with room below them of at least a quarter of the shoulder width (`shoulderGapRatio`). A camera framed this way also shows the desk edge and the hands. It uses MediaPipe's pose model (about 6 MB, `poseModelUrl`), loaded only when a test starts, on the device like the face check.
+
+- Setup: if the shoulders are cut off or sit at the bottom edge, the candidate is asked to tilt the screen down a little or sit back slightly, then try again. In a very dark room they are asked to turn on a light first. The preview shows the camera picture as before; no outline of the frame is drawn.
+- During the test: shoulders out of the picture for 4 seconds (`framingPromptSec`) bring a reminder; after 10 seconds (`framingReportSec`) `framing_lost` is reported, and `framing_returned` logs how long it lasted. There is no preview during the test.
+- It judges where the model places the shoulders, not how sure it is, so dark clothes or a dim room do not block anyone. When no body is found at all, the candidate is let through. If the pose model cannot be loaded, the check is skipped and logged as `check_failed` (`framing_model`); the test still starts.
+- Off with `settings: { framingCheck: false }`. With your own `detect` and no `pose`, it is off. Headless hosts get `reason: 'framing'` from `runChecks()` when the framing fails.
+
+```js
+// host the pose model yourself
+createProctor({
+  faceDetection: { moduleUrl, wasmUrl, modelUrl, poseModelUrl },
+});
+// or bring your own: MediaPipe's 33 body points, x and y from 0 to 1
+createProctor({
+  faceDetection: {
+    detect: (video) => myFaceCount(video),
+    pose: (video) => myPosePoints(video),
+  },
+});
+```
 
 Call `setContext({ questionId })` whenever the question changes. The per-question signals depend on it.
 
@@ -385,6 +413,8 @@ Every event has `type`, `at` (ISO time), `ms` (since `start()`), `severity` (`in
 | `camera_blocked` | high | `seconds`: no face and a dark, featureless picture, as when the lens is covered (or the room is very dark); the candidate is prompted. Reported instead of `no_face` |
 | `camera_uncovered` | info | `coveredMs`: the picture came back |
 | `face_returned` | info | `awayMs` |
+| `framing_lost` | warn | `seconds` with a shoulder cut off or no room below it; the candidate is reminded first |
+| `framing_returned` | info | `tightMs` |
 | `screen_surface_unverified` | warn | the browser did not report what was shared |
 | `extra_display` | warn before the test, high during | `phase` |
 | `virtual_camera` | high | `label`: the camera's name says it is software (OBS, ManyCam and the like), which can replay a recording |
