@@ -46,6 +46,12 @@ export const defaultStrings: Record<string, string> = {
   faceLoadFix: 'Check your internet connection, then try again.',
   noFaceError: 'We could not see your face.',
   noFaceFix: 'Sit facing the camera so your face is in the picture, then try again.',
+  loadingCheck: 'Getting the camera check ready…',
+  lookingForFace: 'Looking for your face…',
+  noFaceLive: 'Sit facing the camera so your face is in the picture.',
+  checkingFraming: 'Checking that your head and shoulders are in the picture…',
+  framingLive: "Your shoulders aren't fully in the picture. Tilt your screen down a little, or sit back slightly.",
+  darkLive: 'It is too dark to see you. Turn on a light or face a window.',
   framingError: "Your shoulders aren't fully in the picture.",
   framingFix: 'Tilt your screen down a little, or sit back slightly, so your shoulders and a little space below them show. Then try again.',
   framingPrompt: 'Tilt your screen down a little, or sit back slightly, so your shoulders show.',
@@ -54,6 +60,9 @@ export const defaultStrings: Record<string, string> = {
   cameraOff: 'Camera off',
   organisationFallback: 'the test organiser',
 };
+
+/** Live status for a setup step: `wait` shows a spinner, `fix` asks the candidate to change something. */
+export type Progress = (p: { text: string; tone?: 'wait' | 'fix' }) => void;
 
 export interface StepSpec {
   id: 'camera' | 'screen' | 'consent';
@@ -144,21 +153,35 @@ export class ProctorUI {
     });
   }
 
-  /** A step body with a paragraph and one button that retries `action` until it succeeds. */
-  actionStep(body: HTMLElement, text: string, label: string, action: () => Promise<{ ok: true } | { ok: false; error: string; fix: string }>, done: () => void): void {
+  /**
+   * A step body with a paragraph and one button that retries `action` until it succeeds. While the action runs,
+   * the button gives way to a live status line the action can update: `wait` (a spinner: loading, looking) or
+   * `fix` (what the candidate should change; the step passes by itself once they have).
+   */
+  actionStep(body: HTMLElement, text: string, label: string, action: (progress: Progress) => Promise<{ ok: true } | { ok: false; error: string; fix: string }>, done: () => void): void {
     const err = h('p', 'pk-step__error'); err.hidden = true;
     const p = h('p', undefined, text);
+    const status = h('p', 'pk-step__status'); status.hidden = true;
+    status.setAttribute('role', 'status');
     const btn = h('button', 'pk-btn', label); btn.type = 'button';
+    const row = (): HTMLElement => body.parentElement as HTMLElement;
+    const progress: Progress = ({ text: t, tone = 'wait' }) => {
+      if (status.textContent === t && status.dataset.tone === tone) return;
+      status.hidden = false; status.textContent = t; status.dataset.tone = tone;
+      err.hidden = true; btn.hidden = true; // the button comes back only if the step fails
+      row().className = 'pk-step is-active';
+    };
     btn.onclick = async () => {
       btn.disabled = true; btn.textContent = this.s.working;
-      const r = await action();
+      const r = await action(progress);
       if (r.ok) { done(); return; }
-      btn.disabled = false; btn.textContent = label;
+      status.hidden = true; status.textContent = '';
+      btn.hidden = false; btn.disabled = false; btn.textContent = label;
       err.hidden = false; err.textContent = r.error; p.textContent = r.fix;
-      (body.parentElement as HTMLElement).className = 'pk-step is-error';
+      row().className = 'pk-step is-error';
       btn.focus();
     };
-    body.append(err, p, btn);
+    body.append(err, p, status, btn);
   }
 
   consentStep(body: HTMLElement, facts: [string, string][], onAgree: () => void): void {
